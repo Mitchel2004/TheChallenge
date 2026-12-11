@@ -1,5 +1,8 @@
-#include "WiFiS3.h"
-#include "DHT.h"
+#include <WiFiS3.h>
+#include <Wire.h>
+#include <SensirionI2cScd4x.h>
+#include <ArduinoGraphics.h>
+#include <Arduino_LED_Matrix.h>
 #include "credentials.h"
 
 const char ssid[] = SSID_CRED;
@@ -7,12 +10,9 @@ const char pass[] = PASS_CRED;
 
 int status = WL_IDLE_STATUS;
 
-const int DHT11_digitalPin = 7;
-const int MQ3_digitalPin = 4;
-const int MQ3_analogPin = A0;
-
 WiFiServer server(80);
-DHT dht11(DHT11_digitalPin, DHT11);
+SensirionI2cScd4x SCD41_sensor;
+ArduinoLEDMatrix matrix;
 
 void setup()
 {
@@ -21,8 +21,6 @@ void setup()
 	while(!Serial) {}
 
 	pinMode(LED_BUILTIN, OUTPUT);
-	pinMode(MQ3_digitalPin, INPUT);
-	pinMode(MQ3_analogPin, INPUT);
 	
 	while(WiFi.status() == WL_NO_MODULE)
 	{
@@ -45,14 +43,19 @@ void setup()
 	}
 	
 	server.begin();
-	dht11.begin();
+	Wire1.begin();
+	SCD41_sensor.begin(Wire1, SCD41_I2C_ADDR_62);
+	matrix.begin();
 
 	printWiFiStatus();
+	SCD41_sensor.startPeriodicMeasurement();
 }
 
 
 void loop()
 {
+	playMatrixFrames();
+	
 	WiFiClient client = server.available();
 
 	if(client)
@@ -65,24 +68,29 @@ void loop()
 			{
 				char c = client.read();
 
-				float temperature = dht11.readTemperature();
-				float humidity = dht11.readHumidity();
-				bool alcoholDetected = !digitalRead(MQ3_digitalPin);
-				int alcoholConcentration = analogRead(MQ3_analogPin);
+				uint16_t co2Concentration;
+				float temperature;
+				float humidity;
 
+				SCD41_sensor.readMeasurement(co2Concentration, temperature, humidity);
+				
 				Serial.write(c);
 
 				if (c == '\n' && currentLineIsBlank)
 				{
 					client.println("HTTP/1.1 200 OK");
 					client.println("Content-Type: text/html; charset=UTF-8");
-					// client.println("Connection: close"); // the connection will be closed after completion of the response
-					// client.println("Refresh: 5"); // refresh the page automatically every 5 sec
+					client.println("Connection: close"); // the connection will be closed after completion of the response
+					client.println("Refresh: 5"); // refresh the page automatically every 5 sec
 					client.println();
 					client.println("<!DOCTYPE HTML>");
 					client.println("<html>");
 
 					client.println("Testing");
+					client.println("<br>");
+					client.print("CO₂ Concentration: ");
+					client.print(co2Concentration);
+					client.println(" ppm");
 					client.println("<br>");
 					client.print("Temperature: ");
 					client.print(temperature);
@@ -91,15 +99,6 @@ void loop()
 					client.print("Humidity: ");
 					client.print(humidity);
 					client.println("%");
-					client.println("<br>");
-
-					client.println("<br>");
-					client.print("Alcohol Detected: ");
-					client.println(alcoholDetected ? "Yes" : "No");
-					client.println("<br>");
-					client.print("Alcohol Concentration: ");
-					client.print(alcoholConcentration);
-					client.println(" ppm");
 					client.println("<br>");
 
 					client.println("</html>");
@@ -134,4 +133,20 @@ void printWiFiStatus()
 	Serial.print("Signal Strength (RSSI): ");
 	Serial.print(WiFi.RSSI());
 	Serial.println(" dBm");
+}
+
+void playMatrixFrames()
+{
+	matrix.beginDraw();
+	matrix.stroke(0xFFFFFFFF);
+	
+	const char text[] = "   DE KETTINGROKERS";
+	matrix.textFont(Font_5x7);
+	matrix.textScrollSpeed(100);
+
+	matrix.beginText(0, 1, 0xFFFFFF);
+	matrix.println(text);
+	matrix.endText(SCROLL_LEFT);
+
+	matrix.endDraw();
 }
